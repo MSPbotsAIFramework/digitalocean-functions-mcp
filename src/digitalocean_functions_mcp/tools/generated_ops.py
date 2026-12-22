@@ -3,7 +3,7 @@ SPEC_VERSION = '2.0'
 OPS = [{'name': 'digitalocean_functions_list_namespaces',
   'method': 'GET',
   'path': '/v2/functions/namespaces',
-  'cls': 'read',
+  'cls': 'restricted_read',
   'summary': 'List Namespaces. Returns a list of namespaces associated with the current user. To get all namespaces, send a GET request to '
              '`/v2/functions/namespaces`.',
   'params': [],
@@ -22,7 +22,7 @@ OPS = [{'name': 'digitalocean_functions_list_namespaces',
  {'name': 'digitalocean_functions_get_namespace',
   'method': 'GET',
   'path': '/v2/functions/namespaces/{namespace_id}',
-  'cls': 'read',
+  'cls': 'restricted_read',
   'summary': 'Get Namespace. Gets the namespace details for the given namespace UUID. To get namespace details, send a GET request to '
              '`/v2/functions/namespaces/$NAMESPACE_ID` with no parameters.',
   'params': [{'py': 'namespace_id',
