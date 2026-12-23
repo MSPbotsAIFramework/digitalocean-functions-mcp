@@ -24,6 +24,12 @@ READ_TIMEOUT = 30.0
 MAX_RETRIES = 4
 MAX_TOTAL_SECONDS = 110.0  # stays under the 120s SOP budget including the initial attempt
 
+UNKNOWN_OUTCOME = (
+    "Result unknown: the change may already have been carried out. "
+    "Check in DigitalOcean first; do not run it again before that."
+)
+NOT_RUN = "Not carried out: DigitalOcean is rate limiting (HTTP 429). Nothing was changed. Wait a moment, then it can be sent again."
+
 _client: httpx.AsyncClient | None = None
 
 
@@ -96,13 +102,17 @@ class DigitalOceanClient:
         elapsed = 0.0
         last_exc: Exception | None = None
 
+        write = method.upper() != "GET"
+        limited = False
         for attempt in range(MAX_RETRIES + 1):
             if elapsed >= MAX_TOTAL_SECONDS:
                 break
             try:
-                response = await client.request(method, path, json=json_body, headers=headers)
-            except (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError) as exc:
+                response = await client.request(method, path, json=json_body, headers=headers, follow_redirects=False)
+            except httpx.HTTPError as exc:
                 last_exc = exc
+                if write:  # a change is sent once: the request may have reached DigitalOcean
+                    raise ToolError("upstream_error", UNKNOWN_OUTCOME, retryable=False) from exc
                 if attempt == MAX_RETRIES:
                     raise ToolError("upstream_error", f"Network error calling DigitalOcean: {exc}") from exc
                 delay = min(_backoff_delay(attempt), max(0.0, MAX_TOTAL_SECONDS - elapsed))
@@ -110,9 +120,14 @@ class DigitalOceanClient:
                 await asyncio.sleep(delay)
                 continue
 
-            if response.status_code in (429, 500, 502, 503, 504):
+            status = response.status_code
+            if status == 429 or (not write and status in (500, 502, 503, 504)):
+                if status == 429:
+                    limited = True
                 if attempt == MAX_RETRIES:
-                    raise map_status_code(response.status_code, _safe_message(response))
+                    if write:
+                        raise ToolError("rate_limited", NOT_RUN, retryable=True)
+                    raise map_status_code(status, _safe_message(response))
                 delay = _retry_after_seconds(response)
                 if delay is None:
                     delay = _backoff_delay(attempt)
@@ -124,13 +139,31 @@ class DigitalOceanClient:
                 await asyncio.sleep(delay)
                 continue
 
-            if response.status_code >= 400:
-                raise map_status_code(response.status_code, _safe_message(response))
+            if write and (status >= 500 or status == 408 or 300 <= status < 400):
+                raise ToolError("upstream_error", UNKNOWN_OUTCOME, retryable=False)
+            if status >= 400:
+                err = map_status_code(status, _safe_message(response))
+                if write:
+                    err.retryable = False
+                raise err
+            if 300 <= status < 400:
+                raise ToolError("upstream_error", f"DigitalOcean answered with an unexpected redirect (HTTP {status}).")
 
-            if response.status_code == 204 or not response.content:
+            if status == 204:
                 return None
-            return response.json()
+            if not response.content:
+                if write:
+                    raise ToolError("upstream_error", UNKNOWN_OUTCOME, retryable=False)
+                return None
+            try:
+                return response.json()
+            except ValueError as exc:
+                if write:
+                    raise ToolError("upstream_error", UNKNOWN_OUTCOME, retryable=False) from exc
+                raise ToolError("upstream_error", "DigitalOcean returned a response that is not JSON.") from exc
 
+        if write and limited:
+            raise ToolError("rate_limited", NOT_RUN, retryable=True)
         if last_exc is not None:
             raise ToolError("upstream_error", f"Network error calling DigitalOcean: {last_exc}")
         raise ToolError("upstream_error", "DigitalOcean did not respond within the retry budget")

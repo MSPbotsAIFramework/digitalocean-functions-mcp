@@ -48,13 +48,13 @@ def build_fastmcp(base_url: str, check_grant=None) -> FastMCP:
     # Spec-generated tools: not registered at all unless a check_grant callable is supplied (default off).
     from .generated_client import GeneratedClient
     from .middleware import current_token
-    from .tools import generated
+    from .tools import generated, generated_notes
 
     def generated_client_factory():
         token = current_token()
         return GeneratedClient(token, base_url) if token else None
 
-    generated.register(mcp, generated_client_factory, check_grant=check_grant)
+    generated.register(mcp, generated_client_factory, check_grant=check_grant, shape=generated_notes.shape)
     return mcp
 
 

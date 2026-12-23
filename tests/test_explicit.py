@@ -69,7 +69,7 @@ def test_listed_only_with_the_header(rpc):
     original = {t.name for t in asyncio.run(build_fastmcp(BASE_URL).list_tools())}
     assert set(plain) == original  # without the header: exactly the tools there were before
     new = set(opened) - set(plain)
-    assert new == set(_served("read")) and new
+    assert new == {op["name"] for op in OPS} and new
     assert all(opened[n]["_meta"][explicit.MARK] is True for n in new)
     assert {n: opened[n] for n in plain} == plain
     assert set(tools(rpc("tools/list"))) == set(plain)
@@ -89,15 +89,18 @@ def test_a_new_tool_runs_with_the_header(rpc):
     assert rpc.sent
 
 
-@pytest.mark.parametrize("cls", ["write", "high_risk", "restricted_read"])
-def test_the_header_does_not_open_writes_or_restricted_reads(rpc, cls):
+@pytest.mark.parametrize("cls", ["read", "restricted_read", "write", "high_risk"])
+def test_the_header_opens_every_class_and_nothing_else_is_needed(rpc, cls):
     names = _served(cls)
-    if not names:
-        pytest.skip(f"no {cls} operations in this vendor")
-    assert not set(names) & set(tools(rpc("tools/list", headers=OPEN)))
-    for name in names:
-        assert rpc("tools/call", {"name": name, "arguments": {"confirm": True}}, OPEN)["isError"]
+    assert names
+    assert set(names) <= set(tools(rpc("tools/list", headers=OPEN)))
+    assert not set(names) & set(tools(rpc("tools/list")))
+    op = next(o for o in OPS if o["cls"] == cls)
+    assert rpc("tools/call", {"name": op["name"], "arguments": _args(op)})["isError"]  # no header: refused
     assert not rpc.sent
+    result = rpc("tools/call", {"name": op["name"], "arguments": _args(op)}, OPEN)
+    assert not result.get("isError"), result
+    assert rpc.sent  # the header alone is enough: no confirm argument, no second switch
 
 
 def test_production_entry_passes_the_gate(monkeypatch):

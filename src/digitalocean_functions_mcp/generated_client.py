@@ -87,7 +87,7 @@ class GeneratedClient:
         files = {str(k): (None, v if isinstance(v, str) else json.dumps(v)) for k, v in multipart_body.items()} if multipart_body else None
         timeout = httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=30.0)
         base = _base_for(path, self._base_url)
-        async with httpx.AsyncClient(base_url=base, timeout=timeout, transport=self._transport) as client:
+        async with httpx.AsyncClient(base_url=base, timeout=timeout, transport=self._transport, follow_redirects=False) as client:
             attempt = 0
             while True:
                 attempt += 1
@@ -102,12 +102,21 @@ class GeneratedClient:
                         continue
                     raise
                 status = response.status_code
+                write = method.upper() != "GET"
+                if 300 <= status < 400:  # redirects are never followed; for a change the outcome is unknown
+                    raise GeneratedApiError(status, f"DigitalOcean answered with a redirect (HTTP {status}).")
                 if status < 400:
-                    if status == 204 or not response.content:
+                    if status == 204:
+                        return None
+                    if not response.content:
+                        if write:
+                            raise GeneratedApiError(status, "DigitalOcean answered a change without any content.")
                         return None
                     try:
                         return response.json()
                     except ValueError:
+                        if write:
+                            raise GeneratedApiError(status, "DigitalOcean answered a change with a body that is not JSON.")
                         return response.text[:20000]
                 retry = status == 429 or (method == "GET" and status >= 500)
                 if retry and attempt <= MAX_RETRIES:

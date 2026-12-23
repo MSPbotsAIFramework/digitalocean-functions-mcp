@@ -106,7 +106,5 @@ def test_generated_tools_not_registered_without_grant_gate():
     names = _names(build_fastmcp("https://api.digitalocean.com"))
     assert not any(o["name"] in names for o in OPS)
     names2 = _names(build_fastmcp("https://api.digitalocean.com", check_grant=lambda n: False))
-    # only plain reads are served (SERVED); writes, high-risk and restricted reads stay out
-    assert {o["name"] for o in OPS if o["cls"] == "read"} <= names2
-    assert not any(o["name"] in names2 for o in OPS if o["cls"] != "read")
+    assert {o["name"] for o in OPS} <= names2  # all four classes are registered (each gated by the header)
 
