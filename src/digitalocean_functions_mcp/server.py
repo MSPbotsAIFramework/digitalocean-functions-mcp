@@ -33,7 +33,7 @@ async def health(_request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
-def build_fastmcp(base_url: str) -> FastMCP:
+def build_fastmcp(base_url: str, check_grant=None) -> FastMCP:
     mcp = FastMCP(
         name="digitalocean-functions-mcp",
         instructions=SERVICE_INSTRUCTIONS,
@@ -44,10 +44,21 @@ def build_fastmcp(base_url: str) -> FastMCP:
     namespaces.register(mcp, client_factory)
     triggers.register(mcp, client_factory)
     access_keys.register(mcp, client_factory)
+
+    # Spec-generated tools: not registered at all unless a check_grant callable is supplied (default off).
+    from .generated_client import GeneratedClient
+    from .middleware import current_token
+    from .tools import generated, generated_notes
+
+    def generated_client_factory():
+        token = current_token()
+        return GeneratedClient(token, base_url) if token else None
+
+    generated.register(mcp, generated_client_factory, check_grant=check_grant, shape=generated_notes.shape)
     return mcp
 
 
-def build_app(base_url: str):
+def build_app(base_url: str, check_grant=None):
     """Build the outer ASGI app: `/health` (local probe) + `/mcp` (MCP,
     guarded by CredentialMiddleware), with the FastMCP session manager's
     lifespan explicitly wired to the outer app -- `Mount()` alone does not
@@ -55,7 +66,7 @@ def build_app(base_url: str):
     `/mcp` fail with "Task group is not initialized" while `/health` still
     reports 200.
     """
-    mcp = build_fastmcp(base_url)
+    mcp = build_fastmcp(base_url, check_grant)
     mcp_app = mcp.streamable_http_app()
 
     inner = Starlette(
